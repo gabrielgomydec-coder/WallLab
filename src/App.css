@@ -1272,3 +1272,28 @@ input:focus-visible {
     font-size: 32px;
   }
 }
+
+
+/* Consistent inline SVG icons */
+.ui-icon {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.side-icon {
+  display: grid;
+  place-items: center;
+}
+
+.add-button .ui-icon {
+  margin-right: 2px;
+}
+
+.filter-button,
+.sort-button,
+.view-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
