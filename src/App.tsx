@@ -1,50 +1,445 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
+
+import { useEffect, useState } from "react";
 import "./App.css";
+import { open } from "@tauri-apps/plugin-dialog";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+
+type Wallpaper = {
+  name: string;
+  category: string;
+  style: string;
+  path?: string;
+  favorite: boolean;
+};
+
+const navigation = [
+  { icon: "▦", label: "Library" },
+  { icon: "♡", label: "Favorites" },
+  { icon: "▤", label: "Collections" },
+  { icon: "◷", label: "Recently added" },
+];
 
 function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+  const [active, setActive] = useState("Library");
+  const [search, setSearch] = useState("");
+  const [wallpapers, setWallpapers] = useState<Wallpaper[]>([]);
+  const [applyingPath, setApplyingPath] = useState<string | null>(null);
+  const [libraryLoaded, setLibraryLoaded] = useState(false);
+  const [permissionsReady, setPermissionsReady] = useState(false);
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+  useEffect(() => {
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const saved = await invoke<Wallpaper[]>("load_wallpapers");
+        const restored = Array.isArray(saved) ? saved : [];
+
+        for (const wallpaper of restored) {
+          if (!wallpaper.path) continue;
+
+          try {
+            await invoke("allow_wallpaper", { path: wallpaper.path });
+          } catch (error) {
+            console.error(
+              `Could not restore permission for ${wallpaper.name}:`,
+              error
+            );
+          }
+        }
+
+        if (!cancelled) {
+          setWallpapers(restored);
+          setPermissionsReady(true);
+          setLibraryLoaded(true);
+        }
+      } catch (error) {
+        console.error("Could not load WallLab library:", error);
+
+        if (!cancelled) {
+          setWallpapers([]);
+          setPermissionsReady(true);
+          setLibraryLoaded(true);
+        }
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!libraryLoaded) return;
+
+    invoke("save_wallpapers", { wallpapers }).catch((error) => {
+      console.error("Could not save WallLab library:", error);
+    });
+  }, [wallpapers, libraryLoaded]);
+
+  const importWallpapers = async () => {
+    try {
+      const files = await open({
+        multiple: true,
+        directory: false,
+        filters: [
+          {
+            name: "Images",
+            extensions: ["png", "jpg", "jpeg", "webp"],
+          },
+          {
+            name: "Videos",
+            extensions: ["mp4", "webm"],
+          },
+        ],
+      });
+
+      if (!files) return;
+
+      const selectedFiles = Array.isArray(files) ? files : [files];
+      const imported: Wallpaper[] = [];
+
+      for (const file of selectedFiles) {
+        try {
+          await invoke("allow_wallpaper", { path: file });
+
+          const fileName = file.split(/[\\/]/).pop() || "Wallpaper";
+
+          imported.push({
+            name: fileName.replace(/\.[^.]+$/, ""),
+            category: "Imported",
+            style: "soft",
+            path: file,
+            favorite: false,
+          });
+        } catch (error) {
+          console.error("Could not import file:", file, error);
+        }
+      }
+
+      if (imported.length > 0) {
+        setWallpapers((previous) => [...imported, ...previous]);
+        setActive("Library");
+      } else {
+        window.alert("Could not import the selected files.");
+      }
+    } catch (error) {
+      console.error("Import failed:", error);
+      window.alert(`Import failed: ${String(error)}`);
+    }
+  };
+
+  const applyWallpaper = async (wallpaper: Wallpaper) => {
+    if (!wallpaper.path) return;
+
+    if (/\.(mp4|webm)$/i.test(wallpaper.path)) {
+      window.alert("Animated desktop playback is not available yet.");
+      return;
+    }
+
+    setApplyingPath(wallpaper.path);
+
+    try {
+      await invoke("allow_wallpaper", { path: wallpaper.path });
+      await invoke("set_wallpaper", { path: wallpaper.path });
+      window.alert(`${wallpaper.name} applied successfully!`);
+    } catch (error) {
+      console.error("Could not apply wallpaper:", error);
+      window.alert(`Could not apply wallpaper: ${String(error)}`);
+    } finally {
+      setApplyingPath(null);
+    }
+  };
+
+  const toggleFavorite = (wallpaper: Wallpaper) => {
+    setWallpapers((previous) =>
+      previous.map((item) =>
+        item === wallpaper
+          ? { ...item, favorite: !item.favorite }
+          : item
+      )
+    );
+  };
+
+  const filtered = wallpapers.filter((wallpaper) =>
+    wallpaper.name.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const displayedWallpapers = filtered.filter((wallpaper) => {
+    if (active === "Favorites") return wallpaper.favorite;
+    if (active === "Recently added") return wallpaper.category === "Imported";
+    if (active === "Animated") {
+      return /\.(mp4|webm)$/i.test(wallpaper.path || "");
+    }
+    return true;
+  });
+
+  const isVideo = (path: string) => /\.(mp4|webm)$/i.test(path);
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark">W</div>
+          <span>WallLab</span>
+        </div>
 
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
+        <div className="side-section">
+          <span className="side-label">YOUR SPACE</span>
 
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+          {navigation.map((item) => (
+            <button
+              key={item.label}
+              className={`side-link ${active === item.label ? "selected" : ""}`}
+              onClick={() => setActive(item.label)}
+            >
+              <span className="side-icon">{item.icon}</span>
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="side-section">
+          <span className="side-label">PERSONALIZE</span>
+
+          <button
+            className={`side-link ${active === "Animated" ? "selected" : ""}`}
+            onClick={() => setActive("Animated")}
+          >
+            <span className="side-icon">✳</span>
+            Animated
+          </button>
+
+          <button
+            className={`side-link ${active === "Settings" ? "selected" : ""}`}
+            onClick={() => setActive("Settings")}
+          >
+            <span className="side-icon">⚙</span>
+            Settings
+          </button>
+        </div>
+
+        <div className="sidebar-footer">
+          <div className="avatar">W</div>
+          <div>
+            <strong>My workspace</strong>
+            <span>Personal library</span>
+          </div>
+          <span className="more">···</span>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <span>WallLab</span>
+            <span className="crumb-divider">/</span>
+            <strong>{active}</strong>
+          </div>
+
+          <div className="top-actions">
+            <span className="status-dot" />
+            <span className="local-label">Local library</span>
+            <button className="profile-button">G</button>
+          </div>
+        </header>
+
+        <div className="page-content">
+          <section className="welcome-row">
+            <div>
+              <div className="overline">YOUR PERSONAL SPACE</div>
+              <h1>
+                Make it <span>yours.</span>
+              </h1>
+              <p className="intro">
+                A little inspiration for the space you see every day.
+              </p>
+            </div>
+
+            <button className="add-button" onClick={importWallpapers}>
+              <span>＋</span> Add wallpapers
+            </button>
+          </section>
+
+          {active === "Library" && (
+            <section className="featured">
+              <div className="featured-art">
+                <div className="sun" />
+                <div className="planet planet-one" />
+                <div className="planet planet-two" />
+
+                <div className="featured-caption">
+                  <span className="featured-tag">WALLPAPER SPOTLIGHT</span>
+                  <h2>
+                    Find your
+                    <br />
+                    next atmosphere.
+                  </h2>
+                  <p>Your desktop, your world.</p>
+                </div>
+
+                <div className="art-orbit orbit-one" />
+                <div className="art-orbit orbit-two" />
+              </div>
+
+              <div className="featured-side">
+                <div className="feature-symbol">✳</div>
+                <span className="side-label">A FRESH CANVAS</span>
+                <h3>
+                  Your space
+                  <br />
+                  starts here.
+                </h3>
+                <p>
+                  Bring your favorite images together and make your desktop
+                  feel like yours.
+                </p>
+                <div className="feature-bottom">
+                  <span>01 — YOUR LIBRARY</span>
+                  <span>↗</span>
+                </div>
+              </div>
+            </section>
+          )}
+
+          <section className="library-section">
+            <div className="section-heading">
+              <div>
+                <div className="overline">
+                  {active === "Library"
+                    ? "COLLECT YOUR INSPIRATION"
+                    : active.toUpperCase()}
+                </div>
+
+                <h2>
+                  {active === "Library" ? "Your collection" : active}{" "}
+                  <span className="count">{displayedWallpapers.length}</span>
+                </h2>
+              </div>
+
+              <button className="view-button" onClick={() => setActive("Library")}>
+                View all <span>↗</span>
+              </button>
+            </div>
+
+            <div className="filter-row">
+              <label className="search-box">
+                <span>⌕</span>
+                <input
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search your wallpapers"
+                />
+                <kbd>⌘ K</kbd>
+              </label>
+
+              <button className="filter-button">
+                ☷ <span>Filters</span>
+              </button>
+
+              <button
+                className="sort-button"
+                onClick={() => setWallpapers((previous) => [...previous].reverse())}
+              >
+                Recently added⌄
+              </button>
+            </div>
+
+            {active === "Settings" ? (
+              <div className="no-results">
+                Settings will be available in a future update.
+              </div>
+            ) : active === "Collections" ? (
+              <div className="no-results">
+                Collections are coming soon.
+              </div>
+            ) : (
+              <div className="wallpaper-grid">
+                {!libraryLoaded || !permissionsReady ? (
+                  <p className="no-results">Loading your library...</p>
+                ) : displayedWallpapers.length === 0 ? (
+                  <div className="no-results">
+                    {search
+                      ? "No wallpapers found."
+                      : active === "Favorites"
+                        ? "You haven't added any favorites yet."
+                        : active === "Animated"
+                          ? "Import an MP4 or WEBM to get started."
+                          : "Your library is empty. Import your first wallpaper!"}
+                    <div>
+                      <button className="add-button" onClick={importWallpapers}>
+                        <span>＋</span> Import wallpapers
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  displayedWallpapers.map((wallpaper, index) => (
+                    <article
+                      className="wallpaper-card"
+                      key={`${wallpaper.path || wallpaper.name}-${index}`}
+                    >
+                      <div className={`wallpaper-art ${wallpaper.style}`}>
+                        {wallpaper.path ? (
+                          isVideo(wallpaper.path) ? (
+                            <video
+                              className="wallpaper-video"
+                              src={convertFileSrc(wallpaper.path)}
+                              autoPlay
+                              muted
+                              loop
+                              playsInline
+                            />
+                          ) : (
+                            <img
+                              className="wallpaper-image"
+                              src={convertFileSrc(wallpaper.path)}
+                              alt={wallpaper.name}
+                            />
+                          )
+                        ) : null}
+
+                        <button
+                          className="favorite-button"
+                          aria-label="Favorite"
+                          onClick={() => toggleFavorite(wallpaper)}
+                        >
+                          {wallpaper.favorite ? "♥" : "♡"}
+                        </button>
+
+                        <span className="image-number">
+                          {String(index + 1).padStart(2, "0")}
+                        </span>
+                      </div>
+
+                      <div className="wallpaper-info">
+                        <div>
+                          <strong>{wallpaper.name}</strong>
+                          <span>{wallpaper.category}</span>
+                        </div>
+
+                        {wallpaper.path && !isVideo(wallpaper.path) ? (
+                          <button
+                            className="apply-button"
+                            onClick={() => applyWallpaper(wallpaper)}
+                            disabled={applyingPath !== null}
+                          >
+                            {applyingPath === wallpaper.path ? "Applying..." : "Apply"}
+                          </button>
+                        ) : (
+                          <span className="card-menu">Preview</span>
+                        )}
+                      </div>
+                    </article>
+                  ))
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      </main>
+    </div>
   );
 }
 
