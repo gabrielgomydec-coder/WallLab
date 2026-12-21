@@ -4,6 +4,26 @@ import "./App.css";
 import { open } from "@tauri-apps/plugin-dialog";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
+
+type IconName = "grid" | "heart" | "layers" | "clock" | "sparkles" | "settings" | "search" | "sliders" | "plus" | "arrow-up-right" | "chevron-down";
+
+function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
+  const paths: Record<IconName, string> = {
+    grid: "M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z",
+    heart: "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z",
+    layers: "m12 2 9 5-9 5-9-5 9-5Z M3 12l9 5 9-5 M3 17l9 5 9-5",
+    clock: "M12 8v4l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
+    sparkles: "m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z M19 14l1.2 2.8L23 18l-2.8 1.2L19 22l-1.2-2.8L15 18l2.8-1.2L19 14Z",
+    settings: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 3.1-.2-.1a1.7 1.7 0 0 0-1.8.1l-.2.1h-3.6l-.1-.2a1.7 1.7 0 0 0-1.5-1 1.7 1.7 0 0 0-.9.3l-.2.1-3.1-1.8.1-.2a1.7 1.7 0 0 0-.1-1.8l-.1-.2v-3.6l.2-.1a1.7 1.7 0 0 0 1-1.5 1.7 1.7 0 0 0-.3-.9l-.1-.2 1.8-3.1.2.1a1.7 1.7 0 0 0 1.8-.1l.2-.1h3.6l.1.2a1.7 1.7 0 0 0 1.5 1 1.7 1.7 0 0 0 .9-.3l.2-.1 3.1 1.8-.1.2a1.7 1.7 0 0 0 .1 1.8l.1.2v3.6l-.2.1a1.7 1.7 0 0 0-1 1.5Z",
+    search: "m20 20-4.4-4.4 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z",
+    sliders: "M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M2 14h4 M10 8h4 M18 16h4",
+    plus: "M12 5v14 M5 12h14",
+    "arrow-up-right": "M7 17 17 7 M7 7h10v10",
+    "chevron-down": "m6 9 6 6 6-6"
+  };
+  return <svg className="ui-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
+}
+
 type Wallpaper = {
   name: string;
   category: string;
@@ -13,10 +33,10 @@ type Wallpaper = {
 };
 
 const navigation = [
-  { icon: "▦", label: "Library" },
-  { icon: "♡", label: "Favorites" },
-  { icon: "▤", label: "Collections" },
-  { icon: "◷", label: "Recently added" },
+  { icon: "grid", label: "Library" },
+  { icon: "heart", label: "Favorites" },
+  { icon: "layers", label: "Collections" },
+  { icon: "clock", label: "Recently added" },
 ];
 
 function App() {
@@ -195,7 +215,7 @@ function App() {
               className={`side-link ${active === item.label ? "selected" : ""}`}
               onClick={() => setActive(item.label)}
             >
-              <span className="side-icon">{item.icon}</span>
+              <span className="side-icon"><Icon name={item.icon as IconName} /></span>
               {item.label}
             </button>
           ))}
@@ -208,7 +228,7 @@ function App() {
             className={`side-link ${active === "Animated" ? "selected" : ""}`}
             onClick={() => setActive("Animated")}
           >
-            <span className="side-icon">✳</span>
+            <span className="side-icon"><Icon name="sparkles" /></span>
             Animated
           </button>
 
@@ -216,7 +236,7 @@ function App() {
             className={`side-link ${active === "Settings" ? "selected" : ""}`}
             onClick={() => setActive("Settings")}
           >
-            <span className="side-icon">⚙</span>
+            <span className="side-icon"><Icon name="settings" /></span>
             Settings
           </button>
         </div>
@@ -259,7 +279,7 @@ function App() {
             </div>
 
             <button className="add-button" onClick={importWallpapers}>
-              <span>＋</span> Add wallpapers
+              <Icon name="plus" size={17} /> Add wallpapers
             </button>
           </section>
 
@@ -320,13 +340,13 @@ function App() {
               </div>
 
               <button className="view-button" onClick={() => setActive("Library")}>
-                View all <span>↗</span>
+                View all <Icon name="arrow-up-right" size={13} />
               </button>
             </div>
 
             <div className="filter-row">
               <label className="search-box">
-                <span>⌕</span>
+                <Icon name="search" size={17} />
                 <input
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
@@ -336,14 +356,14 @@ function App() {
               </label>
 
               <button className="filter-button">
-                ☷ <span>Filters</span>
+                <Icon name="sliders" size={16} /> <span>Filters</span>
               </button>
 
               <button
                 className="sort-button"
                 onClick={() => setWallpapers((previous) => [...previous].reverse())}
               >
-                Recently added⌄
+                Recently added <Icon name="chevron-down" size={13} />
               </button>
             </div>
 
@@ -370,7 +390,7 @@ function App() {
                           : "Your library is empty. Import your first wallpaper!"}
                     <div>
                       <button className="add-button" onClick={importWallpapers}>
-                        <span>＋</span> Import wallpapers
+                        <Icon name="plus" size={17} /> Import wallpapers
                       </button>
                     </div>
                   </div>
