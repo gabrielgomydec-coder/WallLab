@@ -81,6 +81,45 @@ struct Wallpaper {
     favorite: bool,
 }
 
+fn active_wallpaper_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    Ok(directory.join("active_wallpaper.txt"))
+}
+
+fn save_active_wallpaper_file(app: &AppHandle, path: Option<String>) -> Result<(), String> {
+    let file = active_wallpaper_file(app)?;
+    match path {
+        Some(path) if !path.trim().is_empty() => {
+            let temporary = file.with_extension("tmp");
+            fs::write(&temporary, path).map_err(|error| error.to_string())?;
+            fs::rename(&temporary, &file).map_err(|error| error.to_string())?;
+        }
+        _ => {
+            if file.exists() {
+                fs::remove_file(file).map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn load_active_wallpaper(app: AppHandle) -> Result<Option<String>, String> {
+    let file = active_wallpaper_file(&app)?;
+    if !file.exists() {
+        return Ok(None);
+    }
+    let path = fs::read_to_string(file).map_err(|error| error.to_string())?;
+    let path = path.trim().to_string();
+    if path.is_empty() { Ok(None) } else { Ok(Some(path)) }
+}
+
+#[tauri::command]
+fn save_active_wallpaper(app: AppHandle, path: Option<String>) -> Result<(), String> {
+    save_active_wallpaper_file(&app, path)
+}
+
 fn library_file(app: &AppHandle) -> Result<PathBuf, String> {
     let directory = app
         .path()
@@ -236,6 +275,7 @@ pub fn run() {
                         if let Some(player) = app.get_webview_window("wallpaper-player") {
                             let _ = player.close();
                         }
+                        let _ = save_active_wallpaper_file(app, None);
                     }
                     "exit" => app.exit(0),
                     _ => {}
@@ -268,6 +308,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_wallpapers,
             save_wallpapers,
+            load_active_wallpaper,
+            save_active_wallpaper,
             allow_wallpaper,
             set_wallpaper,
             start_animated_wallpaper,
