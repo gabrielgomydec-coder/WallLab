@@ -40,11 +40,12 @@ const navigation = [
   { icon: "clock", label: "Recently added" },
 ];
 
-function App() {
+function MainApp() {
   const [active, setActive] = useState("Library");
   const [search, setSearch] = useState("");
   const [wallpapers, setWallpapers] = useState<Wallpaper[]>([]);
   const [applyingPath, setApplyingPath] = useState<string | null>(null);
+  const [activeAnimatedPath, setActiveAnimatedPath] = useState<string | null>(null);
   const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [permissionsReady, setPermissionsReady] = useState(false);
 
@@ -155,16 +156,18 @@ function App() {
   const applyWallpaper = async (wallpaper: Wallpaper) => {
     if (!wallpaper.path) return;
 
-    if (/\.(mp4|webm)$/i.test(wallpaper.path)) {
-      window.alert("Animated desktop playback is not available yet.");
-      return;
-    }
-
     setApplyingPath(wallpaper.path);
 
     try {
       await invoke("allow_wallpaper", { path: wallpaper.path });
-      await invoke("set_wallpaper", { path: wallpaper.path });
+      if (/\.(mp4|webm)$/i.test(wallpaper.path)) {
+        await invoke("start_animated_wallpaper", { path: wallpaper.path });
+        setActiveAnimatedPath(wallpaper.path);
+      } else {
+        await invoke("stop_animated_wallpaper");
+        setActiveAnimatedPath(null);
+        await invoke("set_wallpaper", { path: wallpaper.path });
+      }
       window.alert(`${wallpaper.name} applied successfully!`);
     } catch (error) {
       console.error("Could not apply wallpaper:", error);
@@ -439,14 +442,24 @@ function App() {
                           <span>{wallpaper.category}</span>
                         </div>
 
-                        {wallpaper.path && !isVideo(wallpaper.path) ? (
-                          <button
-                            className="apply-button"
-                            onClick={() => applyWallpaper(wallpaper)}
-                            disabled={applyingPath !== null}
-                          >
-                            {applyingPath === wallpaper.path ? "Applying..." : "Apply"}
-                          </button>
+                        {wallpaper.path ? (
+                          <div className="wallpaper-card-actions">
+                            <button
+                              className="apply-button"
+                              onClick={() => applyWallpaper(wallpaper)}
+                              disabled={applyingPath !== null}
+                            >
+                              {applyingPath === wallpaper.path ? "Applying..." : activeAnimatedPath === wallpaper.path ? "Playing" : "Apply"}
+                            </button>
+                            {activeAnimatedPath === wallpaper.path && (
+                              <button className="card-menu" onClick={async () => {
+                                try {
+                                  await invoke("stop_animated_wallpaper");
+                                  setActiveAnimatedPath(null);
+                                } catch (error) { window.alert(String(error)); }
+                              }}>Stop</button>
+                            )}
+                          </div>
                         ) : (
                           <span className="card-menu">Preview</span>
                         )}
@@ -461,6 +474,17 @@ function App() {
       </main>
     </div>
   );
+}
+
+function WallpaperPlayer() {
+  const path = new URLSearchParams(window.location.search).get("path");
+  if (!path) return <div style={{ width: "100vw", height: "100vh", background: "#000" }} />;
+  return <video autoPlay muted loop playsInline preload="auto" src={convertFileSrc(path)} style={{ position: "fixed", inset: 0, width: "100vw", height: "100vh", objectFit: "cover", background: "#000", pointerEvents: "none" }} />;
+}
+
+function App() {
+  const isPlayer = new URLSearchParams(window.location.search).get("player") === "1";
+  return isPlayer ? <WallpaperPlayer /> : <MainApp />;
 }
 
 export default App;
