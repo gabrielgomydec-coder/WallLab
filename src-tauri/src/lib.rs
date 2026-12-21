@@ -1,6 +1,12 @@
 use std::{ fs, path::PathBuf, os::windows::ffi::OsStrExt };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    SystemParametersInfoW,
+    SPI_SETDESKWALLPAPER,
+    SPIF_UPDATEINIFILE,
+    SPIF_SENDCHANGE,
+};
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -173,7 +179,7 @@ async fn start_animated_wallpaper(app: AppHandle, path: String) -> Result<(), St
         .decorations(false).resizable(false).skip_taskbar(true).always_on_top(false)
         .shadow(false).visible(false).build()
         .map_err(|error| format!("Could not create wallpaper player: {error}"))?;
-    let hwnd = player.hwnd().map_err(|error| error.to_string())?.0;
+    let hwnd = player.hwnd().map_err(|error| error.to_string())?.0 as isize;
     unsafe {
         SetParent(hwnd, worker);
         SetWindowLongPtrW(hwnd, GWL_STYLE, WS_CHILD | WS_VISIBLE);
