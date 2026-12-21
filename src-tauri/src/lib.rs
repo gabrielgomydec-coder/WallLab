@@ -46,6 +46,10 @@ fn desktop_worker_window() -> Result<isize, String> {
     unsafe { SendMessageTimeoutW(progman, 0x052C, 0xD, 1, 0, 1000, &mut result); }
     let mut worker = 0isize;
     unsafe { EnumWindows(Some(find_desktop_worker), (&mut worker as *mut isize) as isize); }
+    if worker == 0 {
+        let worker_class: Vec<u16> = "WorkerW".encode_utf16().chain(std::iter::once(0)).collect();
+        worker = unsafe { FindWindowExW(progman, 0, worker_class.as_ptr(), std::ptr::null()) };
+    }
     if worker == 0 { return Err("Windows did not expose a compatible WorkerW desktop layer. Your existing desktop background was left unchanged.".into()); }
     Ok(worker)
 }
