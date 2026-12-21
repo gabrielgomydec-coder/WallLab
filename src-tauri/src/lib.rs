@@ -1,6 +1,9 @@
 use std::{ fs, path::PathBuf, os::windows::ffi::OsStrExt };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW,
     SPI_SETDESKWALLPAPER,
@@ -207,6 +210,60 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--tray"]),
+        ))
+        .setup(|app| {
+            let open_item = MenuItem::with_id(app, "open", "Open WallLab", true, None::<&str>)?;
+            let stop_item = MenuItem::with_id(app, "stop", "Stop wallpaper", true, None::<&str>)?;
+            let exit_item = MenuItem::with_id(app, "exit", "Exit WallLab", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_item, &stop_item, &exit_item])?;
+
+            let tray = TrayIconBuilder::new()
+                .icon(app.default_window_icon().cloned().ok_or("Default app icon is missing")?)
+                .tooltip("WallLab")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "stop" => {
+                        if let Some(player) = app.get_webview_window("wallpaper-player") {
+                            let _ = player.close();
+                        }
+                    }
+                    "exit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+            app.manage(tray);
+
+            if let Some(window) = app.get_webview_window("main") {
+                window.on_window_event(|window, event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                });
+            }
+
+            // Register WallLab to launch with Windows, starting minimized to the tray.
+            let _ = app.autolaunch().enable();
+
+            // The --tray argument is supplied only to automatic startup.
+            if std::env::args().any(|arg| arg == "--tray") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
+
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             load_wallpapers,
             save_wallpapers,
