@@ -70,8 +70,28 @@ function MainApp() {
           }
         }
 
+        let restoredActivePath: string | null = null;
+        try {
+          restoredActivePath = await invoke<string | null>("load_active_wallpaper");
+          if (restoredActivePath) {
+            await invoke("allow_wallpaper", { path: restoredActivePath });
+            if (/\.(mp4|webm)$/i.test(restoredActivePath)) {
+              await invoke("start_animated_wallpaper", { path: restoredActivePath });
+            } else {
+              await invoke("set_wallpaper", { path: restoredActivePath });
+            }
+          }
+        } catch (error) {
+          console.error("Could not restore the last applied wallpaper:", error);
+        }
+
         if (!cancelled) {
           setWallpapers(restored);
+          setActiveAnimatedPath(
+            restoredActivePath && /\.(mp4|webm)$/i.test(restoredActivePath)
+              ? restoredActivePath
+              : null
+          );
           setPermissionsReady(true);
           setLibraryLoaded(true);
         }
@@ -162,11 +182,13 @@ function MainApp() {
       await invoke("allow_wallpaper", { path: wallpaper.path });
       if (/\.(mp4|webm)$/i.test(wallpaper.path)) {
         await invoke("start_animated_wallpaper", { path: wallpaper.path });
+        await invoke("save_active_wallpaper", { path: wallpaper.path });
         setActiveAnimatedPath(wallpaper.path);
       } else {
         await invoke("stop_animated_wallpaper");
-        setActiveAnimatedPath(null);
         await invoke("set_wallpaper", { path: wallpaper.path });
+        await invoke("save_active_wallpaper", { path: wallpaper.path });
+        setActiveAnimatedPath(null);
       }
       window.alert(`${wallpaper.name} applied successfully!`);
     } catch (error) {
@@ -455,6 +477,7 @@ function MainApp() {
                               <button className="card-menu" onClick={async () => {
                                 try {
                                   await invoke("stop_animated_wallpaper");
+                                  await invoke("save_active_wallpaper", { path: null });
                                   setActiveAnimatedPath(null);
                                 } catch (error) { window.alert(String(error)); }
                               }}>Stop</button>
