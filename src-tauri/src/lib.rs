@@ -1,18 +1,63 @@
-
-use std::{
-    fs,
-    path::PathBuf,
-    os::windows::ffi::OsStrExt,
-};
-
+use std::{ fs, path::PathBuf, os::windows::ffi::OsStrExt };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW,
-    SPI_SETDESKWALLPAPER,
-    SPIF_UPDATEINIFILE,
-    SPIF_SENDCHANGE,
-};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
+    fn FindWindowExW(parent: isize, child_after: isize, class_name: *const u16, window_name: *const u16) -> isize;
+    fn SendMessageTimeoutW(hwnd: isize, msg: u32, wparam: usize, lparam: isize, flags: u32, timeout: u32, result: *mut usize) -> isize;
+    fn EnumWindows(callback: Option<unsafe extern "system" fn(isize, isize) -> i32>, parameter: isize) -> i32;
+    fn SetParent(child: isize, new_parent: isize) -> isize;
+    fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+    fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+    fn SetLayeredWindowAttributes(hwnd: isize, color_key: u32, alpha: u8, flags: u32) -> i32;
+    fn SetWindowPos(hwnd: isize, insert_after: isize, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
+    fn GetSystemMetrics(index: i32) -> i32;
+}
+
+const GWL_STYLE: i32 = -16;
+const GWL_EXSTYLE: i32 = -20;
+const WS_CHILD: isize = 0x4000_0000;
+const WS_VISIBLE: isize = 0x1000_0000;
+const WS_EX_LAYERED: isize = 0x0008_0000;
+const LWA_ALPHA: u32 = 0x0000_0002;
+const SWP_NOZORDER: u32 = 0x0004;
+const SWP_NOACTIVATE: u32 = 0x0010;
+const SWP_FRAMECHANGED: u32 = 0x0020;
+const SWP_SHOWWINDOW: u32 = 0x0040;
+
+unsafe extern "system" fn find_desktop_worker(top: isize, parameter: isize) -> i32 {
+    let shell_class: Vec<u16> = "SHELLDLL_DefView".encode_utf16().chain(std::iter::once(0)).collect();
+    let worker_class: Vec<u16> = "WorkerW".encode_utf16().chain(std::iter::once(0)).collect();
+    let shell_view = unsafe { FindWindowExW(top, 0, shell_class.as_ptr(), std::ptr::null()) };
+    if shell_view != 0 {
+        let worker = unsafe { FindWindowExW(0, top, worker_class.as_ptr(), std::ptr::null()) };
+        if worker != 0 { unsafe { *(parameter as *mut isize) = worker; } return 0; }
+    }
+    1
+}
+
+fn desktop_worker_window() -> Result<isize, String> {
+    let class: Vec<u16> = "Progman".encode_utf16().chain(std::iter::once(0)).collect();
+    let progman = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
+    if progman == 0 { return Err("Windows desktop window (Progman) was not found.".into()); }
+    let mut result = 0usize;
+    unsafe { SendMessageTimeoutW(progman, 0x052C, 0xD, 1, 0, 1000, &mut result); }
+    let mut worker = 0isize;
+    unsafe { EnumWindows(Some(find_desktop_worker), (&mut worker as *mut isize) as isize); }
+    if worker == 0 { return Err("Windows did not expose a compatible WorkerW desktop layer. Your existing desktop background was left unchanged.".into()); }
+    Ok(worker)
+}
+
+fn encode_query_value(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) { output.push(byte as char); }
+        else { output.push_str(&format!("%{byte:02X}")); }
+    }
+    output
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Wallpaper {
@@ -113,6 +158,40 @@ fn set_wallpaper(path: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+async fn start_animated_wallpaper(app: AppHandle, path: String) -> Result<(), String> {
+    if !PathBuf::from(&path).is_file() { return Err("Animated wallpaper file not found.".into()); }
+    if let Some(existing) = app.get_webview_window("wallpaper-player") { let _ = existing.close(); }
+    let worker = desktop_worker_window()?;
+    let page = format!("index.html?player=1&path={}", encode_query_value(&path));
+    let player = WebviewWindowBuilder::new(&app, "wallpaper-player", WebviewUrl::App(page.into()))
+        .title("WallLab Wallpaper").inner_size(1920.0, 1080.0).position(0.0, 0.0)
+        .decorations(false).resizable(false).skip_taskbar(true).always_on_top(false)
+        .shadow(false).visible(false).build()
+        .map_err(|error| format!("Could not create wallpaper player: {error}"))?;
+    let hwnd = player.hwnd().map_err(|error| error.to_string())?.0;
+    unsafe {
+        SetParent(hwnd, worker);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, WS_CHILD | WS_VISIBLE);
+        let old_ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, old_ex_style | WS_EX_LAYERED);
+        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        let width = GetSystemMetrics(0).max(1);
+        let height = GetSystemMetrics(1).max(1);
+        if SetWindowPos(hwnd, 0, 0, 0, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW) == 0 {
+            let _ = player.close();
+            return Err("Windows could not position the wallpaper behind desktop icons.".into());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_animated_wallpaper(app: AppHandle) -> Result<(), String> {
+    if let Some(player) = app.get_webview_window("wallpaper-player") { player.close().map_err(|error| error.to_string())?; }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -122,7 +201,9 @@ pub fn run() {
             load_wallpapers,
             save_wallpapers,
             allow_wallpaper,
-            set_wallpaper
+            set_wallpaper,
+            start_animated_wallpaper,
+            stop_animated_wallpaper
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
