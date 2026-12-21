@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="src/assets/WallLabLogo.png" alt="WallLab logo" width="180" />
+  <img src="src/assets/WallLabLogo.png" alt="WallLab logo" width="320" />
 
   # WallLab
 
