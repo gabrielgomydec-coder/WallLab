@@ -112,8 +112,12 @@ fn monitor_fullscreen_wallpaper(app: AppHandle) {
             let fullscreen = foreground_app_is_fullscreen();
 
             if hwnd != last_player_hwnd || fullscreen != hidden_for_fullscreen {
-                unsafe {
-                    ShowWindow(hwnd, if fullscreen { SW_HIDE } else { SW_SHOWNA });
+                if fullscreen {
+                    let _ = player.eval("document.querySelector('video')?.pause();");
+                    unsafe { ShowWindow(hwnd, SW_HIDE); }
+                } else {
+                    unsafe { ShowWindow(hwnd, SW_SHOWNA); }
+                    let _ = player.eval("document.querySelector('video')?.play();");
                 }
                 last_player_hwnd = hwnd;
                 hidden_for_fullscreen = fullscreen;
