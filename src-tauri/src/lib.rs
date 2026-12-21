@@ -244,10 +244,11 @@ pub fn run() {
             app.manage(tray);
 
             if let Some(window) = app.get_webview_window("main") {
-                window.on_window_event(|window, event| {
+                let window_for_event = window.clone();
+                window.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
-                        let _ = window.hide();
+                        let _ = window_for_event.hide();
                     }
                 });
             }
