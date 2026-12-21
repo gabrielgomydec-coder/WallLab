@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import "./App.css";
 import { open } from "@tauri-apps/plugin-dialog";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import wallLabLogo from "./assets/WallLabLogo.png";
 
 
 type IconName = "grid" | "heart" | "layers" | "clock" | "sparkles" | "settings" | "search" | "sliders" | "plus" | "arrow-up-right" | "chevron-down";
@@ -202,8 +203,7 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">W</div>
-          <span>WallLab</span>
+          <img className="brand-logo" src={wallLabLogo} alt="WallLab" />
         </div>
 
         <div className="side-section">
