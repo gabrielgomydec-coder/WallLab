@@ -11,6 +11,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPIF_SENDCHANGE,
 };
 
+#[repr(C)]
+struct WindowRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
@@ -23,6 +31,9 @@ unsafe extern "system" {
     fn SetLayeredWindowAttributes(hwnd: isize, color_key: u32, alpha: u8, flags: u32) -> i32;
     fn SetWindowPos(hwnd: isize, insert_after: isize, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
     fn GetSystemMetrics(index: i32) -> i32;
+    fn GetForegroundWindow() -> isize;
+    fn GetWindowRect(hwnd: isize, rect: *mut WindowRect) -> i32;
+    fn ShowWindow(hwnd: isize, command: i32) -> i32;
 }
 
 const GWL_STYLE: i32 = -16;
@@ -35,6 +46,10 @@ const SWP_NOZORDER: u32 = 0x0004;
 const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_FRAMECHANGED: u32 = 0x0020;
 const SWP_SHOWWINDOW: u32 = 0x0040;
+const SW_HIDE: i32 = 0;
+const SW_SHOWNA: i32 = 8;
+const WS_CAPTION: isize = 0x00C0_0000;
+const WS_THICKFRAME: isize = 0x0004_0000;
 
 unsafe extern "system" fn find_desktop_worker(top: isize, parameter: isize) -> i32 {
     let shell_class: Vec<u16> = "SHELLDLL_DefView".encode_utf16().chain(std::iter::once(0)).collect();
@@ -45,6 +60,66 @@ unsafe extern "system" fn find_desktop_worker(top: isize, parameter: isize) -> i
         if worker != 0 { unsafe { *(parameter as *mut isize) = worker; } return 0; }
     }
     1
+}
+
+fn foreground_app_is_fullscreen() -> bool {
+    let foreground = unsafe { GetForegroundWindow() };
+    if foreground == 0 {
+        return false;
+    }
+
+    let mut rect = WindowRect { left: 0, top: 0, right: 0, bottom: 0 };
+    if unsafe { GetWindowRect(foreground, &mut rect) } == 0 {
+        return false;
+    }
+
+    let screen_width = unsafe { GetSystemMetrics(0) };
+    let screen_height = unsafe { GetSystemMetrics(1) };
+    if screen_width <= 0 || screen_height <= 0 {
+        return false;
+    }
+
+    let fills_primary_monitor =
+        rect.left <= 1 &&
+        rect.top <= 1 &&
+        rect.right >= screen_width - 1 &&
+        rect.bottom >= screen_height - 1;
+
+    let style = unsafe { GetWindowLongPtrW(foreground, GWL_STYLE) };
+    let has_normal_window_frame = (style & (WS_CAPTION | WS_THICKFRAME)) != 0;
+
+    fills_primary_monitor && !has_normal_window_frame
+}
+
+fn monitor_fullscreen_wallpaper(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut hidden_for_fullscreen = false;
+        let mut last_player_hwnd = 0isize;
+
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+
+            let Some(player) = app.get_webview_window("wallpaper-player") else {
+                hidden_for_fullscreen = false;
+                last_player_hwnd = 0;
+                continue;
+            };
+
+            let Ok(hwnd) = player.hwnd() else {
+                continue;
+            };
+            let hwnd = hwnd.0 as isize;
+            let fullscreen = foreground_app_is_fullscreen();
+
+            if hwnd != last_player_hwnd || fullscreen != hidden_for_fullscreen {
+                unsafe {
+                    ShowWindow(hwnd, if fullscreen { SW_HIDE } else { SW_SHOWNA });
+                }
+                last_player_hwnd = hwnd;
+                hidden_for_fullscreen = fullscreen;
+            }
+        }
+    });
 }
 
 fn desktop_worker_window() -> Result<isize, String> {
@@ -254,6 +329,8 @@ pub fn run() {
             Some(vec!["--tray"]),
         ))
         .setup(|app| {
+            monitor_fullscreen_wallpaper(app.handle().clone());
+
             let open_item = MenuItem::with_id(app, "open", "Open WallLab", true, None::<&str>)?;
             let stop_item = MenuItem::with_id(app, "stop", "Stop wallpaper", true, None::<&str>)?;
             let exit_item = MenuItem::with_id(app, "exit", "Exit WallLab", true, None::<&str>)?;
