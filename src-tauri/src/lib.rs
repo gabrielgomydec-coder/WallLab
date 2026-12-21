@@ -32,6 +32,7 @@ unsafe extern "system" {
     fn SetWindowPos(hwnd: isize, insert_after: isize, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
     fn GetSystemMetrics(index: i32) -> i32;
     fn GetForegroundWindow() -> isize;
+    fn GetClassNameW(hwnd: isize, class_name: *mut u16, max_count: i32) -> i32;
     fn GetWindowRect(hwnd: isize, rect: *mut WindowRect) -> i32;
     fn ShowWindow(hwnd: isize, command: i32) -> i32;
 }
@@ -66,6 +67,22 @@ fn foreground_app_is_fullscreen() -> bool {
     let foreground = unsafe { GetForegroundWindow() };
     if foreground == 0 {
         return false;
+    }
+
+    // The Windows desktop itself fills the monitor and has no normal frame.
+    // It must never be mistaken for a fullscreen application.
+    let mut class_buffer = [0u16; 256];
+    let class_length = unsafe {
+        GetClassNameW(foreground, class_buffer.as_mut_ptr(), class_buffer.len() as i32)
+    };
+    if class_length > 0 {
+        let class_name = String::from_utf16_lossy(&class_buffer[..class_length as usize]);
+        if matches!(
+            class_name.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return false;
+        }
     }
 
     let mut rect = WindowRect { left: 0, top: 0, right: 0, bottom: 0 };
